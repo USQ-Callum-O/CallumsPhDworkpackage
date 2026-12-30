@@ -12,6 +12,7 @@ from ..artifacts import RunArtifacts
 from ..config import ConfigError, SimulationConfig
 from ..fluent import managed_session
 from ..operations import apply_operations
+from .merge_dpm_samples import merge_export_samples, prepare_export_merge
 
 
 SAFE_EXPORT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -718,7 +719,7 @@ def run_export(
     artifacts: RunArtifacts,
     launcher: Any = None,
 ) -> None:
-    """Load case/data and export configured surfaces as Fluent ASCII CSV."""
+    """Export configured Fluent surfaces and consolidate restarted DPM sampling."""
 
     exports = config.export.get("surfaces", [])
     surface_reports = config.export.get("surface_reports", [])
@@ -743,9 +744,12 @@ def run_export(
             f"Export requires both case and data files: {artifacts.case}, {artifacts.data}"
         )
 
+    sampling = config.solver.get("dpm_sampling")
+    dpm_merge = prepare_export_merge(artifacts, sampling) if sampling is not None else None
     with managed_session("solver", config.launch, launcher) as session:
         session.settings.file.read_case(file_name=str(artifacts.case))
         session.settings.file.read_data(file_name=str(artifacts.data))
+        final_flow_time = float(session.rp_vars("flow-time")) if dpm_merge is not None else None
         context = artifacts.context() | {
             name: path.as_posix() for name, path in config.inputs.items()
         }
@@ -781,3 +785,5 @@ def run_export(
             surface_reports,
             surface_integrals,
         )
+    if dpm_merge is not None:
+        merge_export_samples(dpm_merge, final_flow_time)
